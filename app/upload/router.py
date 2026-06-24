@@ -4,6 +4,11 @@ import os
 import hashlib
 
 from app.auth.security import get_current_user
+from app.upload.schemas import UploadResponse
+
+from sqlalchemy.orm import Session
+from app.database.db import get_db
+from app.models.statement_file import StatementFile
 
 router = APIRouter(
     prefix="/upload",
@@ -12,10 +17,7 @@ router = APIRouter(
 
 
 @router.post("/statement")
-async def upload_statement(
-    file: UploadFile = File(...),
-    current_user=Depends(get_current_user)
-):
+async def upload_statement(file: UploadFile = File(...),current_user=Depends(get_current_user),db: Session = Depends(get_db)):
     user_id = current_user["user_id"]
     email = current_user["email"]
 
@@ -44,6 +46,15 @@ async def upload_statement(
     # Generate file hash
     file_hash = hashlib.sha256(file_content).hexdigest()
 
+    existing_file = db.query(StatementFile).filter(
+        StatementFile.file_hash == file_hash
+    ).first()
+
+    if existing_file:
+        raise HTTPException(
+            status_code=400,
+            detail="This file has already been uploaded"
+        )
     # Create timestamp
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
@@ -61,28 +72,36 @@ async def upload_statement(
         f"user_{user_id}"
     )
 
-    os.makedirs(
-        user_folder,
-        exist_ok=True
-    )
+    os.makedirs(user_folder,exist_ok=True)
 
     # Full file path
-    file_path = os.path.join(
-        user_folder,
-        stored_filename
-    )
+    file_path = os.path.join(user_folder,stored_filename)
 
     # Save file
     with open(file_path, "wb") as buffer:
         buffer.write(file_content)
 
-    return {
-        "message": "File uploaded successfully",
-        "user_id": user_id,
-        "email": email,
-        "original_filename": original_filename,
-        "stored_filename": stored_filename,
+    statement_file = StatementFile(
+        user_id=user_id,
+        original_filename=original_filename,
+        stored_filename=stored_filename,
+        file_path=file_path,
+        file_hash=file_hash,
+        file_size=len(file_content)
+    )
 
-        "file_hash": file_hash,
-        "file_path": file_path
-    }
+
+    db.add(statement_file)
+    db.commit()
+    db.refresh(statement_file)
+
+    return UploadResponse(
+        message="File uploaded successfully",
+        file_id=statement_file.id,
+        user_id=user_id,
+        email=email,
+        original_filename=original_filename,
+        stored_filename=stored_filename,
+        file_hash=file_hash,
+        file_path=file_path
+    )
