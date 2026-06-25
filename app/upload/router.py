@@ -3,6 +3,7 @@ from datetime import datetime
 import os
 import hashlib
 
+from app import transactions
 from app.auth.security import get_current_user
 from app.upload.schemas import UploadResponse
 
